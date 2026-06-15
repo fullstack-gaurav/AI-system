@@ -32,3 +32,4 @@ async def broadcast_to_websocket_or_sse(event: BaseEvent) -> None:
     """Placeholder for a later client push. Not subscribed until a transport exists."""
     if isinstance(event, ToolExecutionEvent):
         return
+
