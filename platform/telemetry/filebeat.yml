@@ -1,0 +1,19 @@
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      hints.enabled: false
+      templates:
+        - config:
+            - type: container
+              paths:
+                - /var/lib/docker/containers/${data.docker.container.id}/*.log
+
+processors:
+  - add_docker_metadata: ~
+
+setup.ilm.enabled: false
+setup.template.enabled: true
+strict.perms: false
+
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]

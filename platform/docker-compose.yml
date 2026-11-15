@@ -6,6 +6,13 @@
 # mongodb    mongodb://ds:ds@localhost:27017/?authSource=admin
 # mcp        monitoring 8082, data 8083, model 8084, operations 8085, risk 8086
 # kong       http://localhost:8000/{monitoring,data,model,operations,risk}/mcp
+#
+# Telemetry profile: docker compose --profile telemetry up -d
+# prometheus  http://localhost:9090
+# grafana     http://localhost:3000   admin / admin
+# elasticsearch http://localhost:9200
+# kibana      http://localhost:5601
+# otel        grpc localhost:4317, http localhost:4318
 
 x-mcp-server: &mcp-server
   build:
@@ -148,9 +155,148 @@ services:
       - mcp-risk
     restart: unless-stopped
 
+  postgres-exporter:
+    profiles: ["telemetry"]
+    image: prometheuscommunity/postgres-exporter:v0.16.0
+    environment:
+      DATA_SOURCE_NAME: postgresql://ds:ds@postgres:5432/ds?sslmode=disable
+    ports:
+      - "9187:9187"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  redis-exporter:
+    profiles: ["telemetry"]
+    image: oliver006/redis_exporter:v1.66.0
+    environment:
+      REDIS_ADDR: redis://redis:6379
+    ports:
+      - "9121:9121"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mongodb-exporter:
+    profiles: ["telemetry"]
+    image: percona/mongodb_exporter:0.41.2
+    command:
+      - --mongodb.uri=mongodb://ds:ds@mongodb:27017/?authSource=admin
+      - --compatible-mode
+    ports:
+      - "9216:9216"
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    restart: unless-stopped
+
+  prometheus:
+    profiles: ["telemetry"]
+    image: prom/prometheus:v2.55.1
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.enable-remote-write-receiver
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./telemetry/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus:/prometheus
+    depends_on:
+      - postgres-exporter
+      - redis-exporter
+      - mongodb-exporter
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:9090/-/ready"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  grafana:
+    profiles: ["telemetry"]
+    image: grafana/grafana:11.3.1
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./telemetry/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafana:/var/lib/grafana
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+
+  elasticsearch:
+    profiles: ["telemetry"]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.15.3
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - elasticsearch:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  kibana:
+    profiles: ["telemetry"]
+    image: docker.elastic.co/kibana/kibana:8.15.3
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports:
+      - "5601:5601"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  filebeat:
+    profiles: ["telemetry"]
+    image: docker.elastic.co/beats/filebeat:8.15.3
+    user: root
+    command: ["-e", "--strict.perms=false"]
+    volumes:
+      - ./telemetry/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  otel-collector:
+    profiles: ["telemetry"]
+    image: otel/opentelemetry-collector-contrib:0.114.0
+    command: ["--config=/etc/otel/otel-collector.yml"]
+    ports:
+      - "4317:4317"
+      - "4318:4318"
+      - "8889:8889"
+    volumes:
+      - ./telemetry/otel-collector.yml:/etc/otel/otel-collector.yml:ro
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      prometheus:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   database:
     name: database_pgdata
   redis:
   mongo:
     name: platform_mongo
+  prometheus:
+  grafana:
+  elasticsearch:
