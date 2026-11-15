@@ -1,0 +1,156 @@
+# Local infrastructure. From this directory: sh start.sh
+
+# postgres   postgresql://ds:ds@localhost:5432/ds
+# redis      redis://localhost:6379/0
+#            stream session_events, group session_workers
+# mongodb    mongodb://ds:ds@localhost:27017/?authSource=admin
+# mcp        monitoring 8082, data 8083, model 8084, operations 8085, risk 8086
+# kong       http://localhost:8000/{monitoring,data,model,operations,risk}/mcp
+
+x-mcp-server: &mcp-server
+  build:
+    context: ./mcp-servers
+  environment:
+    DATABASE_URL: postgresql://ds:ds@postgres:5432/ds
+  depends_on:
+    postgres:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  postgres:
+    image: postgres:16
+    command: ["postgres", "-c", "timezone=Asia/Kolkata"]
+    environment:
+      POSTGRES_USER: ds
+      POSTGRES_PASSWORD: ds
+      POSTGRES_DB: ds
+    ports:
+      - "5432:5432"
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ds -d ds"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    # noeviction is required by Langfuse's queue.
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  mongodb:
+    image: mongo:7
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ds
+      MONGO_INITDB_ROOT_PASSWORD: ds
+      MONGO_INITDB_DATABASE: myDatabase
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--username", "ds", "--password", "ds", "--authenticationDatabase", "admin", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  mongodb-init:
+    image: mongo:7
+    depends_on:
+      mongodb:
+        condition: service_healthy
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ds
+      MONGO_INITDB_ROOT_PASSWORD: ds
+      MONGO_DB: ai_agent
+      MONGO_COLLECTION: agent_conversation
+    restart: "no"
+    volumes:
+      - ./mongodb/init-db.sh:/init-db.sh:ro
+    entrypoint: ["sh", "/init-db.sh"]
+
+  redis-streams:
+    image: redis:7-alpine
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: "no"
+    volumes:
+      - ./redis/init-streams.sh:/init-streams.sh:ro
+    entrypoint: ["sh", "/init-streams.sh"]
+
+  mcp-monitoring:
+    <<: *mcp-server
+    command: ["python", "-m", "monitoring.server"]
+    ports:
+      - "8082:8082"
+
+  mcp-data:
+    <<: *mcp-server
+    command: ["python", "-m", "data.server"]
+    ports:
+      - "8083:8083"
+
+  mcp-model:
+    <<: *mcp-server
+    command: ["python", "-m", "model.server"]
+    ports:
+      - "8084:8084"
+
+  mcp-operations:
+    <<: *mcp-server
+    command: ["python", "-m", "operations.server"]
+    ports:
+      - "8085:8085"
+
+  mcp-risk:
+    <<: *mcp-server
+    command: ["python", "-m", "risk.server"]
+    ports:
+      - "8086:8086"
+
+  kong:
+    image: kong:3.9
+    environment:
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /opt/kong/kong.yml
+      KONG_PROXY_LISTEN: 0.0.0.0:8000
+      KONG_ADMIN_LISTEN: 0.0.0.0:8001
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_ADMIN_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_ADMIN_ERROR_LOG: /dev/stderr
+    volumes:
+      - ./kong/kong.yml:/opt/kong/kong.yml:ro
+    ports:
+      - "8000:8000"
+      - "8001:8001"
+    depends_on:
+      - mcp-monitoring
+      - mcp-data
+      - mcp-model
+      - mcp-operations
+      - mcp-risk
+    restart: unless-stopped
+
+volumes:
+  database:
+    name: database_pgdata
+  redis:
+  mongo:
+    name: platform_mongo

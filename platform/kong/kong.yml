@@ -1,0 +1,42 @@
+_format_version: "3.0"
+
+services:
+  - name: mcp-monitoring
+    url: http://mcp-monitoring:8082
+    routes:
+      - name: mcp-monitoring
+        paths:
+          - /monitoring
+        strip_path: true
+
+  - name: mcp-data
+    url: http://mcp-data:8083
+    routes:
+      - name: mcp-data
+        paths:
+          - /data
+        strip_path: true
+
+  - name: mcp-model
+    url: http://mcp-model:8084
+    routes:
+      - name: mcp-model
+        paths:
+          - /model
+        strip_path: true
+
+  - name: mcp-operations
+    url: http://mcp-operations:8085
+    routes:
+      - name: mcp-operations
+        paths:
+          - /operations
+        strip_path: true
+
+  - name: mcp-risk
+    url: http://mcp-risk:8086
+    routes:
+      - name: mcp-risk
+        paths:
+          - /risk
+        strip_path: true

@@ -1,0 +1,13 @@
+{
+    "pythonVersion": "3.12",
+    "executionEnvironments": [
+      {
+        "root": "backend",
+        "extraPaths": ["backend/src"]
+      },
+      // {
+      //   "root": "retreival-service",
+      //   "extraPaths": ["retreival-service/src"]
+      // }
+    ]
+  }
